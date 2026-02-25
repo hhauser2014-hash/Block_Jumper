@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Quest: Hard Mode</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            border: 4px solid #334155;
+            border-radius: 8px;
+            box-shadow: 0 0 30px rgba(56, 189, 248, 0.2);
+            background: linear-gradient(to bottom, #1e293b, #0f172a);
+        }
+        .ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: white;
+            pointer-events: none;
+            text-align: center;
+            width: 100%;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui-layer">
+        <h1 class="text-3xl font-bold mb-1 text-white drop-shadow-md">Neon Quest</h1>
+        <p id="level-indicator" class="text-lg text-blue-400 font-mono uppercase tracking-widest">Level 1</p>
+        <p id="status-text" class="text-lg font-semibold mt-2 text-yellow-400 h-6"></p>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const statusText = document.getElementById('status-text');
+        const levelIndicator = document.getElementById('level-indicator');
+
+        canvas.width = 800;
+        canvas.height = 600;
+
+        const GRAVITY = 0.5;
+        const FRICTION = 0.8;
+        const JUMP_FORCE = -11.5; 
+        const ACCEL = 0.8;
+        const MAX_SPEED = 6.0;
+
+        let currentLevel = 1;
+        let isLevelTransitioning = false;
+
+        const player = {
+            x: 50,
+            y: 500,
+            w: 26,
+            h: 26,
+            vx: 0,
+            vy: 0,
+            color: '#38bdf8',
+            grounded: false,
+            inventory: new Set()
+        };
+
+        const camera = { x: 0, y: 0 };
+        const keys = {};
+
+        let world = { width: 2000, height: 600 };
+        let platforms = [];
+        let hazards = [];
+        let items = [];
+        let gates = [];
+        let switches = [];
+        let toggleWalls = [];
+        let jumpPads = [];
+
+        function initLevel(levelNum) {
+            isLevelTransitioning = false;
+            player.inventory.clear();
+            player.vx = 0;
+            player.vy = 0;
+            player.x = 50;
+            player.y = 400;
+            camera.x = 0;
+            levelIndicator.textContent = `Level ${levelNum}`;
+            
+            platforms = [];
+            hazards = [];
+            items = [];
+            gates = [];
+            switches = [];
+            toggleWalls = [];
+            jumpPads = [];
+
+            if (levelNum === 1) {
+                // Harder Level 1: Introduced a gap
+                world.width = 1200;
+                platforms = [
+                    { x: 0, y: 550, w: 300, h: 50 },
+                    { x: 400, y: 450, w: 150, h: 20 },
+                    { x: 650, y: 550, w: 550, h: 50 }
+                ];
+                hazards = [{ x: 300, y: 580, w: 350, h: 20 }];
+                items = [
+                    { type: 'key', id: 'gold', x: 465, y: 410, w: 20, h: 20, color: '#fbbf24', collected: false },
+                    { type: 'goal', x: 1100, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                gates = [
+                    { ids: ['gold'], x: 900, y: 0, w: 30, h: 550, color: '#fbbf24', unlocked: false }
+                ];
+            } 
+            else if (levelNum === 2) {
+                // Harder Level 2: Switch requires a jump
+                world.width = 1800;
+                platforms = [
+                    { x: 0, y: 550, w: 250, h: 50 },
+                    { x: 300, y: 450, w: 80, h: 20 },
+                    { x: 500, y: 350, w: 80, h: 20 }, // Switch platform
+                    { x: 1100, y: 550, w: 700, h: 50 }
+                ];
+                hazards = [{ x: 250, y: 580, w: 850, h: 20 }];
+                
+                toggleWalls = [
+                    { id: 1, x: 850, y: 300, w: 50, h: 300, solid: true, color: '#a855f7' } 
+                ];
+                switches = [
+                    { id: 1, x: 530, y: 310, w: 20, h: 20, pressed: false, cooldown: 0 }
+                ];
+
+                items = [
+                    { type: 'key', id: 'cyan', x: 1200, y: 510, w: 20, h: 20, color: '#22d3ee', collected: false },
+                    { type: 'goal', x: 1650, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                gates = [
+                    { ids: ['cyan'], x: 1400, y: 0, w: 30, h: 550, color: '#22d3ee', unlocked: false }
+                ];
+            }
+            else if (levelNum === 3) {
+                // Harder Level 3: Smaller platforms, wider gaps
+                world.width = 2000;
+                platforms = [
+                    { x: 0, y: 550, w: 250, h: 50 },
+                    { x: 350, y: 450, w: 80, h: 20 },
+                    { x: 550, y: 350, w: 80, h: 20 }, 
+                    { x: 300, y: 250, w: 80, h: 20 },
+                    { x: 750, y: 250, w: 80, h: 20 },
+                    { x: 1100, y: 550, w: 900, h: 50 }
+                ];
+                hazards = [{ x: 250, y: 580, w: 850, h: 20 }];
+                items = [
+                    { type: 'key', id: 'pink_1', x: 330, y: 210, w: 20, h: 20, color: '#f472b6', collected: false },
+                    { type: 'key', id: 'pink_2', x: 780, y: 210, w: 20, h: 20, color: '#f472b6', collected: false },
+                    { type: 'goal', x: 1850, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                gates = [
+                    { ids: ['pink_1', 'pink_2'], x: 1400, y: 0, w: 40, h: 550, color: '#f472b6', unlocked: false }
+                ];
+            }
+            else if (levelNum === 4) {
+                // Harder Level 4: Tricky Jump Pads
+                world.width = 2400;
+                platforms = [
+                    { x: 0, y: 550, w: 200, h: 50 },
+                    { x: 300, y: 450, w: 50, h: 20 },
+                    // Removed extra platform at x: 500
+                    { x: 700, y: 250, w: 50, h: 20 },
+                    { x: 950, y: 350, w: 50, h: 20 },
+                    { x: 1200, y: 450, w: 50, h: 20 },
+                    { x: 1450, y: 550, w: 950, h: 50 }
+                ];
+                
+                jumpPads = [
+                    { x: 310, y: 440, w: 30, h: 10 }, 
+                    { x: 1210, y: 440, w: 30, h: 10 } 
+                ];
+
+                hazards = [{ x: 200, y: 580, w: 1250, h: 20 }];
+                items = [
+                    { type: 'key', id: 'lime_1', x: 715, y: 210, w: 20, h: 20, color: '#a3e635', collected: false },
+                    { type: 'key', id: 'lime_2', x: 965, y: 310, w: 20, h: 20, color: '#a3e635', collected: false },
+                    { type: 'goal', x: 2200, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                gates = [
+                    { ids: ['lime_1', 'lime_2'], x: 1800, y: 0, w: 40, h: 550, color: '#a3e635', unlocked: false }
+                ];
+            }
+            else if (levelNum === 5) {
+                // Harder Level 5: Increased gaps
+                world.width = 2500;
+                platforms = [
+                    { x: 0, y: 550, w: 350, h: 50 },
+                    { x: 450, y: 450, w: 100, h: 20 }, 
+                    { x: 700, y: 360, w: 100, h: 20 }, 
+                    { x: 950, y: 270, w: 100, h: 20 }, 
+                    { x: 1300, y: 550, w: 1200, h: 50 }
+                ];
+                hazards = [{ x: 350, y: 580, w: 950, h: 20 }];
+                items = [
+                    { type: 'key', id: 'orange_1', x: 490, y: 410, w: 20, h: 20, color: '#fb923c', collected: false },
+                    { type: 'key', id: 'orange_2', x: 740, y: 320, w: 20, h: 20, color: '#fb923c', collected: false },
+                    { type: 'key', id: 'orange_3', x: 990, y: 230, w: 20, h: 20, color: '#fb923c', collected: false },
+                    { type: 'goal', x: 2300, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                gates = [
+                    { ids: ['orange_1', 'orange_2', 'orange_3'], x: 1700, y: 0, w: 50, h: 550, color: '#fb923c', unlocked: false }
+                ];
+            }
+            else if (levelNum === 6) {
+                // Harder Level 6: Tiny platforms and long bridge
+                world.width = 1700;
+                platforms = [
+                    { x: 0, y: 550, w: 200, h: 50 },
+                    { x: 300, y: 450, w: 60, h: 20 }, // Tiny step 1 (Key)
+                    { x: 600, y: 350, w: 60, h: 20 }, // Tiny step 2 (Switch)
+                    { x: 1200, y: 350, w: 400, h: 50 } // End Platform pushed back
+                ];
+                
+                toggleWalls = [
+                    { id: 1, x: 750, y: 350, w: 380, h: 20, solid: false, color: '#a855f7' } // Long ghost bridge
+                ];
+                
+                switches = [
+                    { id: 1, x: 620, y: 310, w: 20, h: 20, pressed: false, cooldown: 0 }
+                ];
+
+                hazards = [{ x: 200, y: 580, w: 1000, h: 20 }];
+                
+                items = [
+                    { type: 'key', id: 'violet', x: 320, y: 410, w: 20, h: 20, color: '#a78bfa', collected: false },
+                    { type: 'goal', x: 1500, y: 280, w: 40, h: 70, color: '#4ade80' }
+                ];
+                
+                gates = [
+                    { ids: ['violet'], x: 1350, y: 0, w: 30, h: 350, color: '#a78bfa', unlocked: false }
+                ];
+            }
+            else if (levelNum === 7) {
+                // Harder Level 7: "The Switchboard" - Precision Jumping
+                world.width = 2400;
+                platforms = [
+                    { x: 0, y: 550, w: 200, h: 50 },
+                    { x: 350, y: 450, w: 80, h: 20 }, // Left island (Small)
+                    { x: 700, y: 350, w: 80, h: 20 }, // Mid island (Small - Switch 2)
+                    { x: 1050, y: 250, w: 80, h: 20 }, // High island (Small - Switch 1)
+                    { x: 1500, y: 550, w: 800, h: 50 } // Goal area
+                ];
+                
+                toggleWalls = [
+                    { id: 1, x: 1250, y: 400, w: 100, h: 20, solid: false, color: '#a855f7' }, // Bridge to Key
+                    { id: 2, x: 1700, y: 300, w: 20, h: 250, solid: true, color: '#f472b6' }   // Wall blocking Goal
+                ];
+                
+                switches = [
+                    { id: 1, x: 1080, y: 210, w: 20, h: 20, pressed: false, cooldown: 0 },
+                    { id: 2, x: 730, y: 310, w: 20, h: 20, pressed: false, cooldown: 0 }
+                ];
+
+                hazards = [{ x: 200, y: 580, w: 1300, h: 20 }];
+                
+                items = [
+                    { type: 'key', id: 'red', x: 1290, y: 360, w: 20, h: 20, color: '#f87171', collected: false }, 
+                    { type: 'goal', x: 1900, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                
+                gates = [
+                    { ids: ['red'], x: 1600, y: 0, w: 30, h: 550, color: '#f87171', unlocked: false }
+                ];
+            }
+            else if (levelNum === 8) {
+                // Harder Level 8: "The Elevator" - Fixed jump distance
+                world.width = 1000;
+                platforms = [
+                    { x: 0, y: 550, w: 1000, h: 50 },
+                    { x: 200, y: 450, w: 80, h: 20 }, // Lowered from 400 to 450
+                    // Moved closer (from 700 to 600) and widened (from 80 to 150)
+                    { x: 600, y: 250, w: 150, h: 20 }
+                ];
+                
+                toggleWalls = [
+                    { id: 1, x: 400, y: 350, w: 200, h: 20, solid: true, color: '#a855f7' }, 
+                    { id: 1, x: 100, y: 200, w: 80, h: 20, solid: false, color: '#a855f7' } 
+                ];
+                
+                switches = [
+                    { id: 1, x: 230, y: 410, w: 20, h: 20, pressed: false, cooldown: 0 } // Adjusted switch Y to match new platform height
+                ];
+                
+                jumpPads = [
+                    { x: 450, y: 540, w: 40, h: 10 }, 
+                    { x: 120, y: 190, w: 30, h: 10 } 
+                ];
+
+                items = [
+                    // Adjusted key position
+                    { type: 'key', id: 'blue', x: 660, y: 210, w: 20, h: 20, color: '#60a5fa', collected: false },
+                    { type: 'goal', x: 900, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                gates = [
+                    { ids: ['blue'], x: 850, y: 0, w: 30, h: 550, color: '#60a5fa', unlocked: false }
+                ];
+            }
+            else if (levelNum === 9) {
+                // Harder Level 9: Mixed Hazards
+                world.width = 3000;
+                platforms = [
+                    { x: 0, y: 550, w: 300, h: 50 }, 
+                    { x: 350, y: 460, w: 100, h: 20 }, 
+                    { x: 550, y: 360, w: 100, h: 20 }, 
+                    { x: 300, y: 260, w: 100, h: 20 }, 
+                    { x: 800, y: 400, w: 200, h: 20 }, 
+                    { x: 1100, y: 320, w: 80, h: 20 },
+                    { x: 1300, y: 240, w: 200, h: 20 }, 
+                    { x: 1600, y: 450, w: 300, h: 20 }, 
+                    { x: 2100, y: 350, w: 100, h: 20 },
+                    { x: 2300, y: 250, w: 100, h: 20 }, 
+                    { x: 2600, y: 550, w: 400, h: 50 }  
+                ];
+                jumpPads = [{ x: 1650, y: 440, w: 30, h: 10 }];
+                hazards = [
+                    { x: 300, y: 580, w: 2300, h: 20 }, 
+                    { x: 850, y: 380, w: 20, h: 20 },  // Spike on mid
+                    { x: 1350, y: 220, w: 20, h: 20 }, // Spike on Red Key plat
+                    { x: 1650, y: 430, w: 20, h: 20 }
+                ];
+                items = [
+                    { type: 'key', id: 'blue_key', x: 340, y: 220, w: 20, h: 20, color: '#3b82f6', collected: false },
+                    { type: 'key', id: 'red_key', x: 1400, y: 200, w: 20, h: 20, color: '#ef4444', collected: false },
+                    { type: 'key', id: 'white_key', x: 2340, y: 210, w: 20, h: 20, color: '#ffffff', collected: false },
+                    { type: 'goal', x: 2900, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                gates = [
+                    { ids: ['blue_key'], x: 1050, y: 0, w: 30, h: 600, color: '#3b82f6', unlocked: false },
+                    { ids: ['red_key'], x: 2000, y: 0, w: 30, h: 600, color: '#ef4444', unlocked: false },
+                    { ids: ['white_key'], x: 2750, y: 0, w: 40, h: 550, color: '#ffffff', unlocked: false }
+                ];
+            }
+            else {
+                // Harder Level 10: Final Exam
+                world.width = 1800;
+                platforms = [
+                    { x: 0, y: 550, w: 200, h: 50 },
+                    { x: 250, y: 450, w: 100, h: 20 }, // Moved further
+                    { x: 1600, y: 550, w: 200, h: 50 } 
+                ];
+                
+                toggleWalls = [
+                    { id: 1, x: 450, y: 400, w: 150, h: 20, solid: false, color: '#a855f7' }, 
+                    { id: 2, x: 1400, y: 0, w: 30, h: 600, solid: true, color: '#f472b6' }    
+                ];
+                
+                switches = [
+                    { id: 1, x: 290, y: 410, w: 20, h: 20, pressed: false, cooldown: 0 },
+                    { id: 2, x: 1000, y: 200, w: 20, h: 20, pressed: false, cooldown: 0 }
+                ];
+                
+                jumpPads = [
+                    { x: 700, y: 550, w: 40, h: 10 } // Requires falling from bridge to hit
+                ];
+                
+                hazards = [
+                    { x: 200, y: 580, w: 500, h: 20 }, // Under start
+                    { x: 740, y: 580, w: 860, h: 20 }  // Under rest
+                ];
+                
+                items = [
+                    { type: 'key', id: 'final', x: 500, y: 360, w: 20, h: 20, color: '#ffffff', collected: false },
+                    { type: 'goal', x: 1700, y: 480, w: 40, h: 70, color: '#4ade80' }
+                ];
+                
+                gates = [
+                    { ids: ['final'], x: 1500, y: 0, w: 30, h: 550, color: '#ffffff', unlocked: false }
+                ];
+            }
+        }
+
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        function checkCollision(obj1, obj2) {
+            return obj1.x < obj2.x + obj2.w &&
+                   obj1.x + obj1.w > obj2.x &&
+                   obj1.y < obj2.y + obj2.h &&
+                   obj1.y + obj1.h > obj2.y;
+        }
+
+        function resolveCollisions() {
+            // Standard Platforms
+            platforms.forEach(p => {
+                if (checkCollision(player, p)) {
+                    if (player.vy > 0 && player.y + player.h - player.vy <= p.y) {
+                        player.y = p.y - player.h;
+                        player.vy = 0;
+                        player.grounded = true;
+                    } else if (player.vy < 0 && player.y - player.vy >= p.y + p.h) {
+                        player.y = p.y + p.h;
+                        player.vy = 0;
+                    } else if (player.vx > 0 && player.x + player.w - player.vx <= p.x) {
+                        player.x = p.x - player.w;
+                        player.vx = 0;
+                    } else if (player.vx < 0 && player.x - player.vx >= p.x + p.w) {
+                        player.x = p.x + p.w;
+                        player.vx = 0;
+                    }
+                }
+            });
+
+            // Toggle Walls (Only collide if solid)
+            toggleWalls.forEach(w => {
+                if (w.solid && checkCollision(player, w)) {
+                    if (player.vy > 0 && player.y + player.h - player.vy <= w.y) {
+                        player.y = w.y - player.h;
+                        player.vy = 0;
+                        player.grounded = true;
+                    } else if (player.vy < 0 && player.y - player.vy >= w.y + w.h) {
+                        player.y = w.y + w.h;
+                        player.vy = 0;
+                    } else if (player.vx > 0 && player.x + player.w - player.vx <= w.x) {
+                        player.x = w.x - player.w;
+                        player.vx = 0;
+                    } else if (player.vx < 0 && player.x - player.vx >= w.x + w.w) {
+                        player.x = w.x + w.w;
+                        player.vx = 0;
+                    }
+                }
+            });
+
+            // Jump Pads
+            jumpPads.forEach(pad => {
+                if (checkCollision(player, pad)) {
+                    if (player.vy > 0) { // Only trigger if falling onto it
+                        player.vy = -18; // Super Jump
+                        player.grounded = false;
+                        showMessage("Boing!");
+                    }
+                }
+            });
+
+            // Gates
+            gates.forEach(g => {
+                if (!g.unlocked && checkCollision(player, g)) {
+                    const hasRequiredKeys = g.ids.every(id => player.inventory.has(id));
+                    if (hasRequiredKeys) {
+                        g.unlocked = true;
+                        showMessage("Gate unlocked!");
+                    } else {
+                        if (player.vx > 0 && player.x + player.w - player.vx <= g.x) {
+                            player.x = g.x - player.w;
+                            player.vx = 0;
+                        } else if (player.vx < 0 && player.x - player.vx >= g.x + g.w) {
+                            player.x = g.x + g.w;
+                            player.vx = 0;
+                        }
+                        if (player.vy > 0 && player.y + player.h - player.vy <= g.y) {
+                            player.y = g.y - player.h;
+                            player.vy = 0;
+                            player.grounded = true;
+                        } else if (player.vy < 0 && player.y - player.vy >= g.y + g.h) {
+                            player.y = g.y + g.h;
+                            player.vy = 0;
+                        }
+                    }
+                }
+            });
+        }
+
+        function update() {
+            if (isLevelTransitioning) return;
+
+            // Player controls
+            if (keys['ArrowLeft'] || keys['KeyA']) {
+                if (player.vx > -MAX_SPEED) player.vx -= ACCEL;
+            } else if (keys['ArrowRight'] || keys['KeyD']) {
+                if (player.vx < MAX_SPEED) player.vx += ACCEL;
+            } else {
+                player.vx *= FRICTION;
+            }
+
+            if ((keys['ArrowUp'] || keys['KeyW'] || keys['Space']) && player.grounded) {
+                player.vy = JUMP_FORCE;
+                player.grounded = false;
+            }
+
+            // Physics
+            player.vy += GRAVITY;
+            player.x += player.vx;
+            player.y += player.vy;
+            player.grounded = false;
+
+            // Switch Logic (Toggle walls)
+            switches.forEach(s => {
+                if (s.cooldown > 0) s.cooldown--;
+                if (checkCollision(player, s) && s.cooldown <= 0) {
+                    s.pressed = true; 
+                    s.cooldown = 60; // 1 second debounce
+                    showMessage("Switch Activated!");
+                    // Toggle walls with matching ID
+                    toggleWalls.forEach(w => {
+                        if (w.id === s.id) w.solid = !w.solid;
+                    });
+                } else if (!checkCollision(player, s)) {
+                    s.pressed = false; // Reset visuals slightly
+                }
+            });
+
+            resolveCollisions();
+
+            // Item Collection
+            items.forEach(item => {
+                if (item.type === 'key' && !item.collected && checkCollision(player, item)) {
+                    item.collected = true;
+                    player.inventory.add(item.id);
+                    const displayName = item.id.split('_')[0];
+                    showMessage(`Got the ${displayName} key!`);
+                }
+                if (item.type === 'goal' && checkCollision(player, item)) {
+                    nextLevel();
+                }
+            });
+
+            // Hazards
+            hazards.forEach(h => {
+                if (checkCollision(player, h)) resetPlayer();
+            });
+
+            // Bounds
+            if (player.x < 0) player.x = 0;
+            if (player.x > world.width - player.w) player.x = world.width - player.w;
+            if (player.y > world.height) resetPlayer();
+
+            // Camera
+            const targetCamX = player.x - canvas.width / 2 + player.w / 2;
+            camera.x += (targetCamX - camera.x) * 0.1;
+            camera.x = Math.max(0, Math.min(camera.x, world.width - canvas.width));
+        }
+
+        function showMessage(txt) {
+            statusText.textContent = txt;
+            setTimeout(() => { if(statusText.textContent === txt) statusText.textContent = ""; }, 3000);
+        }
+
+        function resetPlayer() {
+            player.x = 50;
+            player.y = 300;
+            player.vx = 0;
+            player.vy = 0;
+            showMessage("Try again!");
+        }
+
+        function nextLevel() {
+            if (isLevelTransitioning) return;
+            isLevelTransitioning = true;
+            if (currentLevel < 10) {
+                currentLevel++;
+                showMessage("Level Complete!");
+                setTimeout(() => initLevel(currentLevel), 1200);
+            } else {
+                showMessage("You Win!");
+                setTimeout(() => { currentLevel = 1; initLevel(1); }, 4000);
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.save();
+            ctx.translate(-camera.x, -camera.y);
+
+            // Hazards
+            ctx.fillStyle = '#ef4444';
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#ef4444';
+            hazards.forEach(h => ctx.fillRect(h.x, h.y, h.w, h.h));
+            ctx.shadowBlur = 0;
+
+            // Platforms
+            platforms.forEach(p => {
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(p.x, p.y, p.w, p.h);
+                ctx.fillStyle = '#334155';
+                ctx.fillRect(p.x, p.y, p.w, 4);
+            });
+
+            // Toggle Walls (Ghost Blocks)
+            toggleWalls.forEach(w => {
+                ctx.strokeStyle = w.color;
+                ctx.lineWidth = 2;
+                if (w.solid) {
+                    ctx.fillStyle = w.color;
+                    ctx.globalAlpha = 0.8;
+                    ctx.fillRect(w.x, w.y, w.w, w.h);
+                    ctx.globalAlpha = 1.0;
+                    ctx.strokeRect(w.x, w.y, w.w, w.h);
+                } else {
+                    ctx.globalAlpha = 0.2;
+                    ctx.fillStyle = w.color;
+                    ctx.fillRect(w.x, w.y, w.w, w.h);
+                    ctx.globalAlpha = 0.5;
+                    ctx.setLineDash([5, 5]);
+                    ctx.strokeRect(w.x, w.y, w.w, w.h);
+                    ctx.setLineDash([]);
+                    ctx.globalAlpha = 1.0;
+                }
+            });
+
+            // Switches
+            switches.forEach(s => {
+                ctx.fillStyle = s.pressed ? '#d8b4fe' : '#a855f7'; // Purple
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = ctx.fillStyle;
+                ctx.beginPath();
+                ctx.arc(s.x + s.w/2, s.y + s.h/2, s.w/2 + (s.pressed ? -2 : 2), 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            });
+
+            // Jump Pads
+            jumpPads.forEach(j => {
+                ctx.fillStyle = '#4ade80'; // Green
+                ctx.fillRect(j.x, j.y, j.w, j.h);
+                ctx.fillStyle = '#22c55e';
+                ctx.fillRect(j.x + 2, j.y + 2, j.w - 4, j.h - 4);
+            });
+
+            // Items (Keys/Goal)
+            items.forEach(item => {
+                if (item.type === 'key' && !item.collected) {
+                    ctx.fillStyle = item.color;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = item.color;
+                    ctx.fillRect(item.x, item.y, item.w, item.h);
+                    ctx.strokeStyle = 'white';
+                    ctx.strokeRect(item.x+2, item.y+2, item.w-4, item.h-4);
+                    ctx.shadowBlur = 0;
+                } else if (item.type === 'goal') {
+                    ctx.fillStyle = item.color;
+                    ctx.shadowBlur = 20;
+                    ctx.shadowColor = item.color;
+                    ctx.fillRect(item.x, item.y, item.w, item.h);
+                    ctx.shadowBlur = 0;
+                }
+            });
+
+            // Gates
+            gates.forEach(g => {
+                if (!g.unlocked) {
+                    ctx.fillStyle = g.color;
+                    ctx.globalAlpha = 0.3;
+                    ctx.fillRect(g.x, g.y, g.w, g.h);
+                    ctx.globalAlpha = 1;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = g.color;
+                    ctx.strokeStyle = g.color;
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(g.x, g.y, g.w, g.h);
+                    
+                    const missing = g.ids.filter(id => !player.inventory.has(id)).length;
+                    if (missing > 0) {
+                        ctx.fillStyle = "white";
+                        ctx.font = "bold 12px monospace";
+                        ctx.fillText(`LOCKED`, g.x - 5, g.y + g.h/2);
+                    }
+                    ctx.shadowBlur = 0;
+                }
+            });
+
+            // Player
+            ctx.fillStyle = player.color;
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = player.color;
+            ctx.fillRect(player.x, player.y, player.w, player.h);
+            ctx.shadowBlur = 0;
+
+            ctx.restore();
+
+            requestAnimationFrame(() => {
+                update();
+                draw();
+            });
+        }
+
+        initLevel(1);
+        draw();
+    </script>
+</body>
+</html>
